@@ -1169,6 +1169,8 @@
     if (!Number.isFinite(it.learnedSalePerDay)) return '<span class="cell-sub">—</span>';
     return `${f(it.learnedSalePerDay)}<div class="cell-sub">all-time avg${it.projectionReadyOn ? ` · seasonal from ${fmtDate(it.projectionReadyOn)}` : ""}</div>`;
   }
+  // Scoop bags (…-SCP) and vitamins (BVIT-…) get their own low-stock list on the dashboard.
+  function isScpOrBvit(it){ const sku = String(it.sku || ""); return /-SCP$/i.test(sku) || /^BVIT-/i.test(sku); }
   function daysOfStock(it){
     const spd = saleRate(it);
     if (spd <= 0) return null;
@@ -2057,6 +2059,15 @@
       .map(i => ({ item:i, days: daysOfStock(i) }))
       .filter(x => x.days !== null && x.days < RUNWAY_THRESHOLD_DAYS)
       .sort((a,b) => a.days - b.days);
+    // Scoop-bag and vitamin SKUs under the same threshold. Listed separately from the general
+    // Running low panel (they also still appear there); SKUs with no sale/day can't be worked
+    // out, so they're counted in a note instead.
+    const scpBvitItems = state.items.filter(isScpOrBvit);
+    const scpBvitLow = scpBvitItems
+      .map(i => ({ item:i, days: daysOfStock(i) }))
+      .filter(x => x.days !== null && x.days < RUNWAY_THRESHOLD_DAYS)
+      .sort((a,b) => a.days - b.days);
+    const scpBvitNoRate = scpBvitItems.filter(i => daysOfStock(i) === null).length;
     // Flags a physical-vs-available gap of more than 100 units — usually means stock is stuck
     // somewhere (damaged, on hold, miscounted) rather than truly available to sell. Only looks
     // at items where both figures are actually populated (e.g. from a Deposco import).
@@ -2127,6 +2138,27 @@
               }).join("")}
             </tbody>
           </table></div>`}
+        </div>
+      </div>
+
+      <div class="panel" id="panel-scp-bvit-low">
+        <div class="panel-head"><h2>Scoop bags &amp; vitamins running low (under ${RUNWAY_THRESHOLD_DAYS} days)</h2>${scpBvitLow.length ? `<span class="cell-sub">${scpBvitLow.length} item${scpBvitLow.length===1?'':'s'}</span>` : ''}</div>
+        <div class="panel-body">
+          ${scpBvitLow.length === 0 ? `<div class="panel-empty">No SCP or BVIT SKUs projected to run out within ${RUNWAY_THRESHOLD_DAYS} days.</div>` : `
+          <div class="table-wrap"><table>
+            <thead><tr><th>Item</th><th class="num">Total physical qty</th><th class="num">Total available qty</th><th class="num">Sale/day</th><th class="num">Days left</th><th class="num">On PO</th></tr></thead>
+            <tbody>
+              ${scpBvitLow.map(({item:i, days}) => `<tr>
+                  <td data-act="goto-item" data-id="${i.id}" style="cursor:pointer;"><div class="cell-primary">${esc(i.name)}</div><div class="cell-sub mono">${esc(i.sku)}</div></td>
+                  <td class="num">${Number.isFinite(i.totalPhysicalQty) ? i.totalPhysicalQty.toLocaleString("en-US") : '<span class="cell-sub">—</span>'}</td>
+                  <td class="num">${Number.isFinite(i.totalSellableQty) ? i.totalSellableQty.toLocaleString("en-US") : (Number(i.qty)||0).toLocaleString("en-US")}</td>
+                  <td class="num">${saleRateCell(i)}</td>
+                  <td class="num"><span class="pill pill-${days < 14 ? 'critical' : 'warn'}">${Math.floor(days)}d</span></td>
+                  <td class="num">${onPoCell(i.id)}</td>
+                </tr>`).join("")}
+            </tbody>
+          </table></div>`}
+          ${scpBvitNoRate ? `<div class="hint" style="padding:6px 18px 10px;">${scpBvitNoRate} SCP/BVIT SKU${scpBvitNoRate===1?'':'s'} ha${scpBvitNoRate===1?'s':'ve'} no sale/day set, so days left can't be worked out and ${scpBvitNoRate===1?'it isn’t':'they aren’t'} listed.</div>` : ""}
         </div>
       </div>
 
