@@ -10,3 +10,33 @@ export function isRecentBlankStatus(wo: { status?: string | null; endDate?: stri
   const updated = Date.parse(wo.updatedDate ?? "");
   return Number.isFinite(updated) && nowMs - updated < BLANK_STATUS_RECENT_MS;
 }
+
+export type ItemWorkOrder = {
+  number: string;
+  status: string;
+  qty: number; // units still to be built — what every "on the way" calculation should count
+  orderedQty: number;
+  builtQty: number;
+  dueDate: string;
+};
+
+// Units already built on a part-finished order are in Deposco's stock figures already, so qty is only
+// what's left; counting the full order would count the built units twice.
+export function toItemWorkOrder(wo: any): ItemWorkOrder {
+  const orderedQty = Number(wo.quantity) || 0;
+  const builtQty = (wo.workorderDetails ?? []).reduce((n: number, d: any) => n + (Number(d?.builtQuantity) || 0), 0);
+  return {
+    number: wo.number,
+    status: wo.status || "Open",
+    qty: Math.max(0, orderedQty - builtQty),
+    orderedQty,
+    builtQty,
+    dueDate: wo.dueDate,
+  };
+}
+
+// One entry per order number; the active copy wins if an order appears in both lists.
+export function mergeWorkOrders(open: any[], active: any[]): any[] {
+  const activeNumbers = new Set(active.map((w) => String(w.number)));
+  return [...active, ...open.filter((w) => !activeNumbers.has(String(w.number)))];
+}

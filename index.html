@@ -1176,7 +1176,8 @@
     if (spd <= 0) return null;
     return (Number(it.qty) || 0) / spd;
   }
-  // item.openWorkOrders — [{number, qty, dueDate}, ...] — is synced in from Deposco's open work
+  // item.openWorkOrders — [{number, status, qty, orderedQty, builtQty, dueDate}, ...], where status is
+  // "Open" or "Active" (Launch is building it) and qty is what's left to build — is synced in from Deposco's open work
   // orders (matched by kit output SKU), not something entered in Supply Desk itself. A SKU can
   // have more than one open WO at once, so this is always an array — shown as one small pill per
   // WO, stacked, right under the SKU wherever the item's row appears.
@@ -1201,7 +1202,7 @@
     const open = (Array.isArray(i.openWorkOrders) ? i.openWorkOrders : []).reduce((n, w) => n + (Number(w.qty) || 0), 0);
     const now = Math.floor(daysOfStock(i));
     const total = Math.floor(((Number(i.qty) || 0) + open + units) / spd);
-    return `${now}d now → <strong>${total}d</strong> on hand with this WO${open > 0 ? ` + ${open.toLocaleString("en-US")} already on open WOs` : ""}`;
+    return `${now}d now → <strong>${total}d</strong> on hand with this WO${open > 0 ? ` + ${open.toLocaleString("en-US")} already on open/active WOs` : ""}`;
   }
   function pendingWoCell(i){
     const pending = pendingWoWaiting(i);
@@ -1241,6 +1242,12 @@
     const p = pendingWoWaiting(it);
     return p && Number(p.qty) > 0 ? Number(p.qty) : suggestedWorkOrderQty(it);
   }
+  function isActiveWo(wo){ return String(wo.status || "").toLowerCase() === "active"; }
+  // "1,200 left of 1,500" once some units are built, otherwise just the quantity.
+  function woQtyText(wo){
+    const left = (Number(wo.qty) || 0).toLocaleString("en-US");
+    return Number(wo.builtQty) > 0 ? `${left} left of ${(Number(wo.orderedQty) || 0).toLocaleString("en-US")}` : left;
+  }
   function openWorkOrderPill(it){
     const wos = Array.isArray(it.openWorkOrders) ? it.openWorkOrders : [];
     const pending = pendingWoWaiting(it);
@@ -1249,7 +1256,7 @@
       // dueDate comes from Deposco as a full ISO datetime (e.g. "2026-09-17T00:00:00-05:00") —
       // fmtDate expects a bare "YYYY-MM-DD", so take just the date portion.
       const dueDateOnly = String(wo.dueDate || "").slice(0, 10);
-      return `<span class="pill pill-accent" title="Synced from Deposco">Open WO #${esc(wo.number)} · ${Number(wo.qty)||0} · due ${fmtDate(dueDateOnly)}</span>`;
+      return `<span class="pill ${isActiveWo(wo) ? "pill-ok" : "pill-accent"}" title="${isActiveWo(wo) ? "Launch is building this one now — synced from Deposco" : "Synced from Deposco"}">${isActiveWo(wo) ? "Active" : "Open"} WO #${esc(wo.number)} · ${woQtyText(wo)} · due ${fmtDate(dueDateOnly)}</span>`;
     }).join("")}</div>`;
   }
 
@@ -1533,7 +1540,7 @@
     }
     const velLine = vel > 0 ? `<div class="cell-sub" style="margin-top:6px;">${fmt(n)} units is about ${fmt(Math.round(n / vel))} days of sales at ${vel.toLocaleString("en-US",{maximumFractionDigits:2})}/day (${velSource}).</div>` : "";
     const woLine = Array.isArray(item.openWorkOrders) && item.openWorkOrders.length
-      ? `<div class="cell-sub" style="margin-top:6px;">Already in progress: ${item.openWorkOrders.map(w => `WO #${esc(w.number)} (${fmt(w.qty)} units)`).join(", ")} — not counted in the numbers above.</div>` : "";
+      ? `<div class="cell-sub" style="margin-top:6px;">Already in progress: ${item.openWorkOrders.map(w => `WO #${esc(w.number)} (${isActiveWo(w) ? "active, " : ""}${woQtyText(w)} units)`).join(", ")} — not counted in the numbers above.</div>` : "";
     return `
       <div>${verdict}</div>
       <div class="table-wrap" style="margin-top:8px;max-height:300px;overflow-y:auto;border:1px solid var(--line);border-radius:8px;">
@@ -2086,7 +2093,7 @@
             <div style="font-size:12px;font-weight:600;color:var(--ink-muted);">Ask about a SKU</div>
             <div style="display:flex;gap:6px;">
               <button type="button" class="btn btn-sm btn-quiet" id="sync-inv-btn" title="Pull current on-hand quantities from Deposco">⟳ Sync inventory</button>
-              <button type="button" class="btn btn-sm btn-quiet" id="sync-wo-btn" title="Pull the latest open work orders from Deposco">⟳ Sync work orders</button>
+              <button type="button" class="btn btn-sm btn-quiet" id="sync-wo-btn" title="Pull the latest open and active work orders from Deposco">⟳ Sync work orders</button>
             </div>
           </div>
           <div style="display:flex;gap:8px;">
@@ -2104,7 +2111,7 @@
         <div class="stat-tile ${lowRunwayItems.length?'attn':''}" data-tile="inv-runway30" tabindex="0" role="button"><div class="label">Under ${RUNWAY_THRESHOLD_DAYS} days stock</div><div class="value mono">${lowRunwayItems.length}</div></div>
         <div class="stat-tile" data-tile="pos-open" tabindex="0" role="button"><div class="label">Open purchase orders</div><div class="value mono">${openPos.length}</div></div>
         <div class="stat-tile ${mismatchItems.length?'attn':''}" data-tile="inv-mismatch" tabindex="0" role="button"><div class="label">Physical/available mismatch</div><div class="value mono">${mismatchItems.length}</div></div>
-        <div class="stat-tile" data-tile="open-wo" tabindex="0" role="button"><div class="label">Open work orders</div><div class="value mono">${openWorkOrderItems.length}</div></div>
+        <div class="stat-tile" data-tile="open-wo" tabindex="0" role="button"><div class="label">Open/active work orders</div><div class="value mono">${openWorkOrderItems.length}</div></div>
       </div>
 
       <div class="panel" id="panel-running-low">
@@ -2217,16 +2224,17 @@
           openWorkOrderItems.forEach(i => i.openWorkOrders.forEach(wo => openWoRows.push({ item: i, wo })));
           openWoRows.sort((a,b) => new Date(a.wo.dueDate) - new Date(b.wo.dueDate));
           return `
-        <div class="panel-head"><h2>Open work orders</h2>${openWoRows.length ? `<span class="cell-sub">${openWoRows.length} work order${openWoRows.length===1?'':'s'}</span>` : ''}</div>
+        <div class="panel-head"><h2>Open and active work orders</h2>${openWoRows.length ? `<span class="cell-sub">${openWoRows.length} work order${openWoRows.length===1?'':'s'}</span>` : ''}</div>
         <div class="panel-body">
-          ${openWoRows.length === 0 ? `<div class="panel-empty">No open work orders — hit "Sync work orders" above for the latest from Deposco.</div>` : `
+          ${openWoRows.length === 0 ? `<div class="panel-empty">No open or active work orders — hit "Sync work orders" above for the latest from Deposco.</div>` : `
           <div class="table-wrap"><table>
-            <thead><tr><th>Item</th><th>WO #</th><th class="num">Qty</th><th>Due</th></tr></thead>
+            <thead><tr><th>Item</th><th>WO #</th><th>Status</th><th class="num">Qty</th><th>Due</th></tr></thead>
             <tbody>
               ${openWoRows.map(({item:i, wo}) => `<tr>
                   <td data-act="goto-item" data-id="${i.id}" style="cursor:pointer;"><div class="cell-primary">${esc(i.name)}</div><div class="cell-sub mono">${esc(i.sku)}</div></td>
                   <td class="mono">${esc(wo.number)}</td>
-                  <td class="num">${Number(wo.qty)||0}</td>
+                  <td><span class="pill ${isActiveWo(wo) ? "pill-ok" : "pill-accent"}">${isActiveWo(wo) ? "Active" : "Open"}</span></td>
+                  <td class="num">${woQtyText(wo)}</td>
                   <td>${fmtDate(wo.dueDate)}</td>
                 </tr>`).join("")}
             </tbody>
@@ -2370,7 +2378,7 @@
       { value:"reorder", label:"Needs reordering" },
       { value:"out", label:"Out of stock" },
       { value:"runway30", label:"Under 30 days stock" },
-      { value:"openwo", label:"Has open work order" }
+      { value:"openwo", label:"Has open/active work order" }
     ];
     root.innerHTML = `
       <div class="toolbar" id="inv-toolbar">
@@ -3110,7 +3118,7 @@
               <td class="num">${r.base.reserve.toLocaleString("en-US")}${r.base.tenItem ? `
                 <div class="cell-sub">${r.base.reserveTenPacksTotal.toLocaleString("en-US")} packs needed (${esc(r.base.tenItem.sku)} @ ${(Number(r.base.tenItem.salesPerDay)||0).toLocaleString("en-US")}/day)</div>
                 <div class="cell-sub">− ${r.base.reserveTenPacksCoveredByStock.toLocaleString("en-US")} already covered by ${r.base.tenOnHand.toLocaleString("en-US")} -10 on hand</div>
-                ${r.base.pendingOpenWoPacks + r.base.pendingRequestedWoPacks > 0 ? `<div class="cell-sub">− ${r.base.reserveTenPacksCoveredByWo.toLocaleString("en-US")} covered by pending WOs (${[r.base.pendingOpenWoPacks > 0 ? `${r.base.pendingOpenWoPacks.toLocaleString("en-US")} open in Deposco` : "", r.base.pendingRequestedWoPacks > 0 ? `${r.base.pendingRequestedWoPacks.toLocaleString("en-US")} requested` : ""].filter(Boolean).join(" + ")})</div>` : ""}
+                ${r.base.pendingOpenWoPacks + r.base.pendingRequestedWoPacks > 0 ? `<div class="cell-sub">− ${r.base.reserveTenPacksCoveredByWo.toLocaleString("en-US")} covered by pending WOs (${[r.base.pendingOpenWoPacks > 0 ? `${r.base.pendingOpenWoPacks.toLocaleString("en-US")} open/active in Deposco` : "", r.base.pendingRequestedWoPacks > 0 ? `${r.base.pendingRequestedWoPacks.toLocaleString("en-US")} requested` : ""].filter(Boolean).join(" + ")})</div>` : ""}
                 <div class="cell-sub">=${r.base.reserveTenPacks.toLocaleString("en-US")} packs to hold back in components</div>` : `<div class="cell-sub">no correlating -10 SKU found</div>`}
                 <div class="cell-sub">Combined -STK+-STKV3 on hand builds ${r.base.combinedBuildableTenPacks.toLocaleString("en-US")} packs (${r.base.combinedOnHand.toLocaleString("en-US")} units)</div></td>
               <td class="num">${r.availableBefore.toLocaleString("en-US")}${r.claimedByEarlier > 0 ? `<div class="cell-sub">− ${r.claimedByEarlier.toLocaleString("en-US")} already claimed by earlier output${r.claimedByEarlier===1?"":"s"}</div>` : ""}</td>
@@ -5016,7 +5024,7 @@
       if (data && data.ok === false) throw new Error(data.error || "Sync failed");
       // The realtime subscription picks up the resulting app_state write
       // automatically — no manual reload needed here.
-      showToast(`Synced ${data.openWorkOrders} open work order${data.openWorkOrders === 1 ? "" : "s"} — ${data.itemsUpdated} updated, ${data.itemsCleared} cleared.`);
+      showToast(`Synced ${data.openWorkOrders} work order${data.openWorkOrders === 1 ? "" : "s"}${data.activeWorkOrders ? ` (${data.activeWorkOrders} active)` : ""} — ${data.itemsUpdated} updated, ${data.itemsCleared} cleared.`);
     } catch (e) {
       showToast("Couldn't sync work orders: " + ((e && e.message) ? e.message : "unknown error"), true);
     } finally {

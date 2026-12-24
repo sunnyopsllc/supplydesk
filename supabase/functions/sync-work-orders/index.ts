@@ -1,8 +1,9 @@
 // Supabase Edge Function: sync-work-orders
 //
-// Pulls open work orders from Deposco, matches them to Supply Desk SKUs
+// Pulls open and active (being built) work orders from Deposco, matches them to Supply Desk SKUs
 // (stripping a trailing "-V3"/"v3"/" - V3" off the kit name), and writes
-// item.openWorkOrders = [{number, qty, dueDate}, ...] onto matching items in
+// item.openWorkOrders = [{number, status, qty, orderedQty, builtQty, dueDate}, ...]
+// (qty = units still to be built) onto matching items in
 // the app_state row — clearing it from any item no longer open. A finished
 // SKU can have more than one open work order at once (e.g. one running plus
 // a second queued behind it), so this is always an array, never a single
@@ -19,7 +20,7 @@
 // via pg_cron.
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
-import { isRecentBlankStatus } from "./status.ts";
+import { isRecentBlankStatus, mergeWorkOrders, toItemWorkOrder, type ItemWorkOrder } from "./status.ts";
 
 // Without these, the browser's CORS preflight (an OPTIONS request the
 // browser sends before the real POST, since it carries an Authorization
@@ -74,15 +75,23 @@ async function getDeposcoAccessToken(): Promise<string> {
 
 async function getOpenWorkOrders(accessToken: string): Promise<any[]> {
   const headers = { Authorization: `Bearer ${accessToken}`, Accept: "application/json" };
-  const url = "https://api.deposco.com/latest/workOrders?" + new URLSearchParams({
-    status: "Open",
-    businessUnit: "Better Days",
-  });
-  const resp = await fetch(url, { headers });
-  if (!resp.ok) {
-    throw new Error(`Deposco workOrders request failed: ${resp.status} ${await resp.text()}`);
-  }
-  const open: any[] = (await resp.json()).data ?? [];
+  const fetchByStatus = async (status: string): Promise<any[]> => {
+    const url = "https://api.deposco.com/latest/workOrders?" + new URLSearchParams({
+      status,
+      businessUnit: "Better Days",
+    });
+    const resp = await fetch(url, { headers });
+    if (!resp.ok) {
+      throw new Error(`Deposco workOrders (${status}) request failed: ${resp.status} ${await resp.text()}`);
+    }
+    return (await resp.json()).data ?? [];
+  };
+  // An order goes from Open to Active when Launch starts building it. Open is fetched first so an
+  // order that changes over between the two calls is still caught by the second one. Either call
+  // failing stops the sync, so a partial answer never clears work orders off items.
+  const openOrders = await fetchByStatus("Open");
+  const activeOrders = await fetchByStatus("Active");
+  const open: any[] = mergeWorkOrders(openOrders, activeOrders);
 
   // Orders Deposco reports with no status that were updated in the last few days are still active
   // (see status.ts). The unfiltered list comes newest first, so two pages cover several days.
@@ -168,14 +177,14 @@ Deno.serve(async (req) => {
     const accessToken = await getDeposcoAccessToken();
     const workOrders = await getOpenWorkOrders(accessToken);
 
-    const woBySku = new Map<string, { number: string; qty: number; dueDate: string }[]>();
+    const woBySku = new Map<string, ItemWorkOrder[]>();
     for (const wo of workOrders) {
       const kitName = wo?.kitHeader?.businessKey?.name;
       const sku = skuFromKitName(kitName);
       if (!sku) continue;
       const key = sku.toLowerCase();
       const list = woBySku.get(key) ?? [];
-      list.push({ number: wo.number, qty: wo.quantity, dueDate: wo.dueDate });
+      list.push(toItemWorkOrder(wo));
       woBySku.set(key, list);
     }
 
@@ -242,6 +251,7 @@ Deno.serve(async (req) => {
         JSON.stringify({
           ok: true,
           openWorkOrders: workOrders.length,
+          activeWorkOrders: workOrders.filter((w) => w.status === "Active").length,
           itemsUpdated: setCount,
           itemsCleared: clearedCount,
           pendingResolved,
